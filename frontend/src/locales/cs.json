@@ -64,7 +64,7 @@
     "archiveConfirmDescription": "Pracovní prostor „{{name}}“ bude odebrán z vašeho seznamu. Data zůstanou zachována a správce ho může později obnovit."
   },
   "app": {
-    "name": "Securo",
+    "name": "M&T Finances",
     "versionAriaLabel": "Spuštěná verze {{version}}",
     "versionLabel": "Verze {{version}}",
     "updateAvailable": "Dostupná aktualizace",
@@ -250,7 +250,7 @@
       "presetTracking": "Sledovat platby",
       "presetDocument": "Vystavovat doklady",
       "presetTrackingHint": "Fakturujete jinde. Tady sledujete, kdo vám dluží a zda peníze přišly.",
-      "presetDocumentHint": "Securo píše fakturu, kterou klient dostane. Potřebuje vědět, co účtujete.",
+      "presetDocumentHint": "M&T Finances píše fakturu, kterou klient dostane. Potřebuje vědět, co účtujete.",
       "numberPrefix": "Předpona čísla",
       "paymentTerms": "Splatnost (dny)",
       "issuerName": "Název vaší firmy",
@@ -815,9 +815,9 @@
     "passkeysCleanupDescription": "Lokální přihlášení je vypnuté. Uložené přístupové klíče můžete odstranit, ale nemůžete přidávat nové.",
     "passkeyLoadError": "Passkey se nepodařilo načíst",
     "passkeyUnsupported": "Tento prohlížeč nepodporuje passkey.",
-    "passkeyInsecureContext": "Passkey vyžadují zabezpečené připojení. Otevřete Securo přes HTTPS nebo na http://localhost.",
-    "passkeyIpAddress": "Passkey nefungují na IP adrese. Otevřete Securo na doménovém jménu přes HTTPS nebo na http://localhost.",
-    "passkeyDomainError": "Prohlížeč odmítl tuto doménu pro passkey. Otevřete Securo přes HTTPS na doméně, pro kterou je nakonfigurováno.",
+    "passkeyInsecureContext": "Passkey vyžadují zabezpečené připojení. Otevřete M&T Finances přes HTTPS nebo na http://localhost.",
+    "passkeyIpAddress": "Passkey nefungují na IP adrese. Otevřete M&T Finances na doménovém jménu přes HTTPS nebo na http://localhost.",
+    "passkeyDomainError": "Prohlížeč odmítl tuto doménu pro passkey. Otevřete M&T Finances přes HTTPS na doméně, pro kterou je nakonfigurováno.",
     "passkeyDomainMismatch": "Tato adresa je mimo doménu passkey nastavenou na serveru (WEBAUTHN_RP_ID).",
     "passkeyDuplicate": "Toto zařízení už má passkey pro váš účet.",
     "passkeyWaiting": "Čeká se na vaše zařízení...",
@@ -1358,7 +1358,7 @@
       "openBridge": "Vygenerovat token v SimpleFIN Bridge",
       "tokenLabel": "Setup token",
       "tokenPlaceholder": "Vložit přijatý token…",
-      "tokenHelp": "Setup token je na jedno použití. Securo si z něj vyžádá soukromou přístupovou URL a uloží ji zašifrovanou.",
+      "tokenHelp": "Setup token je na jedno použití. M&T Finances si z něj vyžádá soukromou přístupovou URL a uloží ji zašifrovanou.",
       "connect": "Propojit",
       "connecting": "Propojuje se…",
       "simplefin": {
@@ -1402,7 +1402,7 @@
     "syncAssets": "Importovat investiční aktiva",
     "syncAssetsHint": "Pokud je vypnuto, propojení synchronizuje účty a transakce, ale investiční pozice od poskytovatele nechá beze změny.",
     "initialSyncSettings": "Možnosti synchronizace",
-    "initialSyncSettingsDesc": "Vyberte, co má Securo importovat, než otevřete konektor.",
+    "initialSyncSettingsDesc": "Vyberte, co má M&T Finances importovat, než otevřete konektor.",
     "continueToConnector": "Pokračovat ke konektoru"
   },
   "settings": {
@@ -1755,9 +1755,9 @@
     "outflowColumn": "Sloupec výdajů",
     "selectColumn": "Vybrat sloupec...",
     "columnMapping": "Přiřazení sloupců",
-    "columnMappingHint": "Přiřaďte sloupce svého CSV k polím Securo. Ponechte automatické rozpoznání, pokud chcete zachovat rozpoznaný sloupec.",
+    "columnMappingHint": "Přiřaďte sloupce svého CSV k polím M&T Finances. Ponechte automatické rozpoznání, pokud chcete zachovat rozpoznaný sloupec.",
     "columnAutoDetect": "Rozpoznat automaticky",
-    "mappingNeeded": "Sloupce vašeho CSV se nepodařilo rozpoznat automaticky. Pokračujte tak, že je níže přiřadíte k polím Securo.",
+    "mappingNeeded": "Sloupce vašeho CSV se nepodařilo rozpoznat automaticky. Pokračujte tak, že je níže přiřadíte k polím M&T Finances.",
     "failedRowsWarning": "{{count}} řádek(ů) v tomto souboru se nepodařilo zpracovat a byly přeskočeny.",
     "viewDetails": "Zobrazit podrobnosti",
     "failedRowsTitle": "Nezpracované řádky CSV",
@@ -2330,11 +2330,11 @@
     "you": "vy",
     "memberName": "Jméno",
     "memberEmail": "E-mail",
-    "memberEmailHint": "Volitelné — hodí se, pokud je později pozvete jako uživatele Securo.",
-    "linkedUser": "Propojený uživatel Securo",
+    "memberEmailHint": "Volitelné — hodí se, pokud je později pozvete jako uživatele M&T Finances.",
+    "linkedUser": "Propojený uživatel M&T Finances",
     "linkedUserNone": "— Nepropojeno (není uživatel) —",
-    "linkedUserHint": "Vyberte existujícího uživatele Securo pro propojení člena, nebo ponechte nepropojené a přidejte neuživatele (např. někoho, kdo ještě nemá účet).",
-    "willLinkToUser": "Propojí se s existujícím uživatelem Securo {{email}}",
+    "linkedUserHint": "Vyberte existujícího uživatele M&T Finances pro propojení člena, nebo ponechte nepropojené a přidejte neuživatele (např. někoho, kdo ještě nemá účet).",
+    "willLinkToUser": "Propojí se s existujícím uživatelem M&T Finances {{email}}",
     "sharedWithYou": "Sdíleno s vámi",
     "sharedRowBadge": "Sdíleno · {{group}}",
     "sharedRowBadgeAuthor": "{{author}} · {{group}}",
@@ -2423,7 +2423,7 @@
     "show": "Zobrazit hodnoty"
   },
   "setup": {
-    "title": "Vítejte v Securo",
+    "title": "Vítejte v M&T Finances",
     "description": "Začněte vytvořením účtu administrátora.",
     "confirmPassword": "Potvrdit heslo",
     "createAdmin": "Vytvořit účet administrátora",
@@ -2451,14 +2451,14 @@
     "passwordLabel": "Heslo (volitelné)",
     "passwordPlaceholder": "Ponechat prázdné pro nešifrovanou zálohu",
     "passwordTooShort": "Použijte alespoň {{min}} znaků",
-    "encryptionNote": "Archiv je šifrován pomocí AES-256 a otevře se v jakémkoli běžném archivátoru. Securo toto heslo neukládá a bez něj soubor nedokáže obnovit.",
+    "encryptionNote": "Archiv je šifrován pomocí AES-256 a otevře se v jakémkoli běžném archivátoru. M&T Finances toto heslo neukládá a bez něj soubor nedokáže obnovit.",
     "successEncrypted": "Šifrovaná záloha úspěšně stažena"
   },
   "update": {
     "title": "Aktualizace serveru",
     "runningLabel": "běží",
     "newVersionAvailable": "Dostupná nová verze:",
-    "description": "Je dostupná nová verze Securo. Zvažte aktualizaci, pokud:",
+    "description": "Je dostupná nová verze M&T Finances. Zvažte aktualizaci, pokud:",
     "reasonFeatures": "chcete mít přístup k nejnovějším funkcím a vylepšením",
     "reasonBugs": "máte problémy, které mohou být v nové verzi vyřešeny",
     "releaseNotesHintBefore": "Před aktualizací doporučujeme projít",
@@ -2563,7 +2563,7 @@
   },
   "agents": {
     "title": "Agenti",
-    "subtitle": "Vytvářet konverzační asistenty nad vlastními daty v Securo. Každý agent může mít vlastní znalostní bázi, nástroje a poskytovatele.",
+    "subtitle": "Vytvářet konverzační asistenty nad vlastními daty v M&T Finances. Každý agent může mít vlastní znalostní bázi, nástroje a poskytovatele.",
     "newAgent": "Nový agent",
     "newConversation": "Nová konverzace",
     "conversationsCount": "Konverzace",
@@ -2739,14 +2739,14 @@
     },
     "mcpExternal": {
       "title": "Externí MCP přístup",
-      "subtitle": "Připojit externího agenta (Claude Desktop, ChatGPT, n8n, vlastní klient) k vestavěnému MCP serveru Securo. Token níže je vázaný na vašeho uživatele a jeho platnost vyprší za {{days}} dní.",
+      "subtitle": "Připojit externího agenta (Claude Desktop, ChatGPT, n8n, vlastní klient) k vestavěnému MCP serveru M&T Finances. Token níže je vázaný na vašeho uživatele a jeho platnost vyprší za {{days}} dní.",
       "copy": "Kopírovat",
       "copied": "Zkopírováno",
       "copyFailed": "Kopírování se nezdařilo",
       "mint": "Vygenerovat token",
       "minting": "Generování…",
       "mintFailed": "Token se nepodařilo vygenerovat",
-      "warning": "Zkopírujte si ho teď — Securo token neukládá, takže ho už znovu nezobrazíme. Zneplatníte ho rotací AGENTS_MCP_JWT_SECRET.",
+      "warning": "Zkopírujte si ho teď — M&T Finances token neukládá, takže ho už znovu nezobrazíme. Zneplatníte ho rotací AGENTS_MCP_JWT_SECRET.",
       "regenerate": "Vygenerovat další",
       "snippets": {
         "token": "Token",
@@ -2797,7 +2797,7 @@
       "optional": "volitelné",
       "empty": {
         "title": "Zatím žádná připojení",
-        "subtitle": "Přidejte připojení a nasměrujte Securo na lokální Ollamu, OpenAI, Anthropic nebo libovolný OpenAI-compatible endpoint."
+        "subtitle": "Přidejte připojení a nasměrujte M&T Finances na lokální Ollamu, OpenAI, Anthropic nebo libovolný OpenAI-compatible endpoint."
       }
     }
   },
