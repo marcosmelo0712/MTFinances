@@ -899,6 +899,23 @@ function TransactionForm({
                       </Link>
                     ) : '—'}
                     {' · '}
+                    <Link
+                      to={`/transactions?${new URLSearchParams({
+                        q: transferPair.description ?? '',
+                        from: transferPair.date,
+                        to: transferPair.date,
+                        highlight: transferPair.id,
+                      }).toString()}`}
+                      onClick={(e) => {
+                        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                        onCancel()
+                      }}
+                      title={transferPair.description ?? undefined}
+                      className="font-medium underline underline-offset-2 text-blue-800 dark:text-blue-200 hover:text-blue-900 dark:hover:text-blue-50"
+                    >
+                      {transferPair.description}
+                    </Link>
+                    {' · '}
                     {new Date(transferPair.date + 'T00:00:00').toLocaleDateString(dateLocale)}
                     {' · '}
                     {sign}

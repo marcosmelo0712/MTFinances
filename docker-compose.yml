@@ -84,8 +84,8 @@ x-backend-base: &backend-base
     db: { condition: service_healthy }
     redis: { condition: service_healthy }
   volumes:
-    - ./backend:/app
-    - ./secrets:/app/secrets:ro
+    - ./backend:/app:z
+    - ./secrets:/app/secrets:ro,z
     - attachments:/app/data/attachments
     - agent_knowledge:/app/data/agent_knowledge
     - agent_embedding_models:/app/data/embedding_models
@@ -141,8 +141,8 @@ services:
     depends_on:
       - backend
     volumes:
-      - ./frontend:/app
-      - ./:/workspace:ro
+      - ./frontend:/app:z
+      - ./:/workspace:ro,z
       - /app/node_modules
     restart: unless-stopped
 
