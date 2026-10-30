@@ -82,6 +82,7 @@ import type {
   BalanceHistory,
   PaginatedTransactions,
   ReportResponse,
+  CashForecastResponse,
   Group,
   GroupKind,
   GroupMember,
@@ -1528,6 +1529,14 @@ export const reports = {
   cashFlow: async (months = 6, interval = 'daily', baseline = false, accountIds?: string[]): Promise<ReportResponse> => {
     const extra = acctIdsParam(accountIds)
     const { data } = await api.get('/reports/cash-flow', { params: { months, interval, baseline, ...(extra.params ?? {}) }, ...(extra.paramsSerializer ? { paramsSerializer: extra.paramsSerializer } : {}) })
+    return data
+  },
+  cashForecast: async (month?: string, accountIds?: string[]): Promise<CashForecastResponse> => {
+    const extra = acctIdsParam(accountIds)
+    const { data } = await api.get('/reports/cash-forecast', {
+      params: { ...(month ? { month } : {}), ...(extra.params ?? {}) },
+      ...(extra.paramsSerializer ? { paramsSerializer: extra.paramsSerializer } : {}),
+    })
     return data
   },
 }

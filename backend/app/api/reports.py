@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_async_session
 from app.core.workspace_context import WorkspaceContext, current_workspace
-from app.schemas.report import ReportResponse
+from app.schemas.report import CashForecastResponse, ReportResponse
 from app.services import report_service
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
@@ -153,4 +153,21 @@ async def get_cash_flow(
     return await report_service.get_cash_flow_report(
         session, ctx.workspace.id, ctx.user_id, months, interval, ctx.user.primary_currency,
         baseline=baseline, account_ids=account_ids,
+    )
+
+
+
+@router.get("/cash-forecast", response_model=CashForecastResponse)
+async def get_cash_forecast(
+    month: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}$"),
+    account_ids: Optional[list[uuid.UUID]] = Query(None),
+    ctx: WorkspaceContext = Depends(current_workspace),
+    session: AsyncSession = Depends(get_async_session),
+):
+    return await report_service.get_cash_forecast_report(
+        session,
+        ctx.workspace.id,
+        ctx.user_id,
+        month=month,
+        account_ids=account_ids,
     )

@@ -27,6 +27,7 @@ import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover
 import { DateRangePicker } from '@/components/ui/date-range-picker'
 import { PageHeader } from '@/components/page-header'
 import { CashflowSankey } from '@/components/reports/CashflowSankey'
+import { CashForecastView } from '@/components/reports/CashForecastView'
 import { usePrivacyMode } from '@/hooks/use-privacy-mode'
 import { useAuth } from '@/contexts/auth-context'
 import { useCollectionFilter } from '@/contexts/collection-filter-context'
@@ -106,6 +107,14 @@ const CASH_FLOW_INTERVAL_OPTIONS = [
   { key: 'monthly', value: 'monthly' },
 ] as const
 
+const FORECAST_RANGE_OPTIONS: readonly RangeOption[] = [
+  { key: 'current_month', months: 1 },
+]
+
+const FORECAST_INTERVAL_OPTIONS = [
+  { key: 'monthly', value: 'monthly' },
+] as const
+
 const INTERVAL_LABELS: Record<string, string> = {
   daily: 'intervalDaily',
   weekly: 'intervalWeekly',
@@ -164,6 +173,11 @@ const REPORT_TABS: ReportTab[] = [
     key: 'income_expenses', labelKey: 'reports.incomeExpenses', enabled: true,
     rangeOptions: HISTORICAL_RANGE_OPTIONS, intervalOptions: HISTORICAL_INTERVAL_OPTIONS,
     supportsCustomRange: true, fallbackRangeKey: '1y', fallbackInterval: 'monthly',
+  },
+  {
+    key: 'cash_forecast', labelKey: 'reports.cashForecast', enabled: true,
+    rangeOptions: FORECAST_RANGE_OPTIONS, intervalOptions: FORECAST_INTERVAL_OPTIONS,
+    supportsCustomRange: false, fallbackRangeKey: 'current_month', fallbackInterval: 'monthly',
   },
   {
     key: 'cash_flow', labelKey: 'reports.cashFlow', enabled: true,
@@ -240,6 +254,7 @@ export default function ReportsPage() {
 
   const currentTab = REPORT_TABS.find((tab) => tab.key === activeTab) ?? REPORT_TABS[0]
 
+  const isCashForecast = activeTab === 'cash_forecast'
   const isCashFlow = activeTab === 'cash_flow'
   // The Money Map (Sankey) tab is driven by the same income/expenses
   // composition, aggregated over the selected historical range.
@@ -252,7 +267,7 @@ export default function ReportsPage() {
   const intervalOptions = currentTab.intervalOptions
   const isCustomRange = supportsCustomRange && rangeKey === CUSTOM_RANGE_KEY
   const hasCustomRange = isCustomRange && !!customFrom && !!customTo
-  const selectedRange = rangeOptions.find((r) => r.key === rangeKey) ?? rangeOptions[0]
+  const selectedRange = rangeOptions.find((r) => r.key === rangeKey) ?? rangeOptions[0] ?? { key: 'current_month', months: 1 }
   // In custom mode, translate the picked span into an equivalent `months`
   // value so downstream logic (interval bucketing, forecast fan-out) keeps
   // working. Backend uses start_date/end_date directly when they're set.
@@ -268,10 +283,10 @@ export default function ReportsPage() {
           ),
         ),
       )
-    : selectedRange.months
-  const months = isCustomRange ? customMonths : selectedRange.months
-  const period = isCustomRange ? undefined : selectedRange.period
-  const days = isCustomRange ? undefined : selectedRange.days
+    : (selectedRange?.months ?? 1)
+  const months = isCustomRange ? customMonths : (selectedRange?.months ?? 1)
+  const period = isCustomRange ? undefined : selectedRange?.period
+  const days = isCustomRange ? undefined : selectedRange?.days
   const apiStart = hasCustomRange ? customFrom : undefined
   const apiEnd = hasCustomRange ? customTo : undefined
 
@@ -312,7 +327,7 @@ export default function ReportsPage() {
           ? reports.incomeExpenses(months, interval, acctIds, period, days, apiStart, apiEnd)
           : reports.netWorth(months, interval, acctIds, walletIds, period, apiStart, apiEnd),
     // Only request a custom report with both committed endpoints.
-    enabled: currentTab.enabled && !(noAccounts && activeTab !== 'net_worth') && (!isCustomRange || hasCustomRange),
+    enabled: !isCashForecast && currentTab.enabled && !(noAccounts && activeTab !== 'net_worth') && (!isCustomRange || hasCustomRange),
   })
 
   const summary = data?.summary
@@ -593,6 +608,7 @@ export default function ReportsPage() {
         section={t('reports.section')}
         title={t(currentTab.labelKey)}
         action={
+          !isCashForecast ? (
           <div className="flex items-center gap-2">
             {isCashFlow && (
               <div
@@ -681,6 +697,7 @@ export default function ReportsPage() {
               ))}
             </div>
           </div>
+          ) : undefined
         }
       />
 
@@ -712,6 +729,10 @@ export default function ReportsPage() {
         ))}
       </div>
 
+      {isCashForecast ? (
+        <CashForecastView accountIds={acctIds} />
+      ) : (
+      <>
       {isError && (
         <div className="flex items-center justify-between gap-3 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 rounded-lg px-4 py-2.5 mb-5">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1663,6 +1684,8 @@ export default function ReportsPage() {
           )}
         </div>
       </div>
+      </>
+      )}
       </>
       )}
       </>

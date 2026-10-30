@@ -63,3 +63,67 @@ class ReportResponse(BaseModel):
     meta: ReportMeta
     composition: list[ReportCompositionItem] = []
     category_trend: list[CategoryTrendItem] = []
+
+
+class CashForecastOperation(BaseModel):
+    id: str
+    date: str  # YYYY-MM-DD
+    description: str
+    amount: float
+    amount_primary: float
+    currency: str
+    type: str  # debit, credit
+    is_projected: bool
+    source_type: str  # posted, pending, recurring, installment, claim
+    installment_info: str | None = None  # e.g. '3/12'
+    category_id: str | None = None
+    category_name: str | None = None
+    category_icon: str | None = None
+    category_color: str | None = None
+    account_id: str | None = None
+    account_name: str | None = None
+    running_balance: float | None = None
+    # Credit-card rows: the day the purchase was made. `date` is the invoice
+    # due date, the day the money actually leaves the account.
+    purchase_date: str | None = None
+    is_credit_card: bool = False
+
+
+class CashForecastMonthSummary(BaseModel):
+    month: str  # YYYY-MM
+    starting_balance: float
+    # How the opening balance is made up: real account balance at the end of
+    # the previous month plus card purchases not yet paid out. None when the
+    # month is chained from the previous month's projected ending balance.
+    starting_balance_accounts: float | None = None
+    starting_card_adjustment: float = 0.0
+    starting_from_projection: bool = False
+    current_balance: float | None = None
+    realized_income: float
+    projected_income: float
+    total_income: float
+    realized_expenses: float
+    projected_expenses: float
+    total_expenses: float
+    monthly_surplus: float
+    projected_ending_balance: float
+    is_current_month: bool
+
+
+class CashForecastMultiMonthItem(BaseModel):
+    month: str  # YYYY-MM
+    label: str
+    starting_balance: float
+    total_income: float
+    total_expenses: float
+    monthly_surplus: float
+    projected_ending_balance: float
+    is_current_month: bool
+    is_past: bool
+
+
+class CashForecastResponse(BaseModel):
+    selected_month: CashForecastMonthSummary
+    multi_month_projection: list[CashForecastMultiMonthItem]
+    operations: list[CashForecastOperation]
+    currency: str

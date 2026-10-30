@@ -1056,6 +1056,69 @@ export interface ReportResponse {
   category_trend: CategoryTrendItem[]
 }
 
+export interface CashForecastOperation {
+  id: string
+  date: string
+  description: string
+  amount: number
+  amount_primary: number
+  currency: string
+  type: 'debit' | 'credit'
+  is_projected: boolean
+  source_type: 'posted' | 'pending' | 'recurring' | 'installment' | 'claim' | 'card'
+  installment_info?: string | null
+  category_id?: string | null
+  category_name?: string | null
+  category_icon?: string | null
+  category_color?: string | null
+  account_id?: string | null
+  account_name?: string | null
+  running_balance?: number | null
+  /** Credit-card rows: the day of the purchase. `date` is the invoice due date. */
+  purchase_date?: string | null
+  is_credit_card?: boolean
+}
+
+export interface CashForecastMonthSummary {
+  month: string
+  starting_balance: number
+  /** Real account balance at the end of the previous month (null when chained). */
+  starting_balance_accounts?: number | null
+  /** Card purchases already on the card balance whose invoice is still to be paid. */
+  starting_card_adjustment?: number
+  /** True when the opening balance is the previous month's projected ending balance. */
+  starting_from_projection?: boolean
+  current_balance?: number | null
+  realized_income: number
+  projected_income: number
+  total_income: number
+  realized_expenses: number
+  projected_expenses: number
+  total_expenses: number
+  monthly_surplus: number
+  projected_ending_balance: number
+  is_current_month: boolean
+}
+
+export interface CashForecastMultiMonthItem {
+  month: string
+  label: string
+  starting_balance: number
+  total_income: number
+  total_expenses: number
+  monthly_surplus: number
+  projected_ending_balance: number
+  is_current_month: boolean
+  is_past: boolean
+}
+
+export interface CashForecastResponse {
+  selected_month: CashForecastMonthSummary
+  multi_month_projection: CashForecastMultiMonthItem[]
+  operations: CashForecastOperation[]
+  currency: string
+}
+
 // --- Invoices -------------------------------------------------------------
 // The ledger of what clients owe. Only reachable from a business
 // workspace: the module resolver leaves `invoices` out of a personal

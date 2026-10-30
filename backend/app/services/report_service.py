@@ -1,10 +1,11 @@
 import calendar
 import uuid
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import String, select, desc, func, case
+from sqlalchemy import String, and_, case, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_today
@@ -32,6 +33,10 @@ from app.schemas.report import (
     ReportMeta,
     ReportResponse,
     ReportSummary,
+    CashForecastOperation,
+    CashForecastMonthSummary,
+    CashForecastMultiMonthItem,
+    CashForecastResponse,
 )
 from app.services import invoice_forecast_service
 from app.services.dashboard_service import (
@@ -1745,4 +1750,450 @@ async def get_cash_flow_report(
     return ReportResponse(
         summary=summary, trend=trend, meta=meta,
         composition=composition, category_trend=[],
+    )
+
+
+@dataclass
+class _CashForecastMonth:
+    """Everything one calendar month contributes to the cash forecast."""
+
+    realized_income: float = 0.0
+    realized_expenses: float = 0.0
+    projected_income: float = 0.0
+    projected_expenses: float = 0.0
+    operations: list[CashForecastOperation] = field(default_factory=list)
+
+    @property
+    def total_income(self) -> float:
+        return self.realized_income + self.projected_income
+
+    @property
+    def total_expenses(self) -> float:
+        return self.realized_expenses + self.projected_expenses
+
+
+async def get_cash_forecast_report(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    month: Optional[str] = None,
+    account_ids: Optional[list[uuid.UUID]] = None,
+) -> CashForecastResponse:
+    """Month-by-month cash forecast.
+
+    Every row lands in the month its money actually moves. For a credit card
+    that is the invoice due date (effective_bill_date when the user fixed
+    it by hand, otherwise effective_date), never the purchase date, so a
+    purchase made in October on an invoice that falls due in November is a
+    November expense. This is deliberately independent of the global
+    credit_card_accounting_mode setting: that setting decides how
+    P&L reports bucket card spend, while a cash forecast always follows the
+    cash.
+
+    Opening balances: up to the current month they are the real balance at the
+    end of the previous month; for later months they are chained from the
+    previous month's projected ending balance. Card purchases that were made
+    before the month starts but fall due in or after it are already
+    deducted from the card account balance, so they are added back to the
+    opening position. Otherwise the same purchase would be subtracted twice,
+    once when it was made and again when the invoice falls due.
+    """
+    from app.services.dashboard_service import (
+        _balance_at,
+        _materialized_recurring_occurrences,
+    )
+    from app.services.recurring_transaction_service import get_occurrences_in_range
+    from app.models.recurring_transaction import RecurringTransaction
+    from app.services.fx_rate_service import get_rate
+    from sqlalchemy.orm import selectinload
+
+    today = app_today()
+    curr_first = today.replace(day=1)
+    if month:
+        try:
+            parts = month.split('-')
+            target_month = date(int(parts[0]), int(parts[1]), 1)
+        except Exception:
+            target_month = curr_first
+    else:
+        target_month = curr_first
+
+    user = await session.get(User, user_id)
+    primary_currency = user.primary_currency if user else get_settings().default_currency
+    rate_cache: dict[str, Decimal] = {primary_currency: Decimal('1')}
+
+    async def _to_primary(amount: Decimal | float | None, ccy: str) -> float:
+        if amount is None or amount == 0:
+            return 0.0
+        amt_dec = Decimal(str(amount))
+        if ccy == primary_currency:
+            return float(amt_dec)
+        rate = rate_cache.get(ccy)
+        if rate is None:
+            rate = await get_rate(session, ccy, primary_currency)
+            rate_cache[ccy] = rate
+        return float((amt_dec * rate).quantize(Decimal('0.01')))
+
+    # The date the money moves: invoice due date for card purchases, the
+    # transaction date for everything else (effective_date == date there).
+    flow_date_expr = func.coalesce(Transaction.effective_bill_date, Transaction.effective_date)
+    acct_filter = [Transaction.account_id.in_(account_ids)] if account_ids is not None else []
+
+    def _month_bounds(m: date) -> tuple[date, date]:
+        start = m.replace(day=1)
+        _, last_day = calendar.monthrange(m.year, m.month)
+        return start, m.replace(day=last_day)
+
+    async def _tx_primary(tx: Transaction) -> float:
+        if tx.amount_primary is not None:
+            return abs(float(tx.amount_primary))
+        return abs(await _to_primary(tx.amount, tx.currency))
+
+    def _tx_operation(
+        tx: Transaction, f_date: date, amount_primary: float, *, projected: bool
+    ) -> CashForecastOperation:
+        is_card = bool(tx.account and tx.account.type == 'credit_card')
+        inst_info = None
+        if tx.installment_number and tx.total_installments:
+            inst_info = f'{tx.installment_number}/{tx.total_installments}'
+        if not projected:
+            source_type = 'posted'
+        elif tx.status == 'pending':
+            source_type = 'pending'
+        elif tx.installment_number:
+            source_type = 'installment'
+        elif tx.source == 'recurring':
+            source_type = 'recurring'
+        elif is_card:
+            source_type = 'card'
+        else:
+            source_type = 'posted'
+        return CashForecastOperation(
+            id=str(tx.id),
+            date=f_date.isoformat(),
+            description=tx.description,
+            amount=float(tx.amount),
+            amount_primary=amount_primary,
+            currency=tx.currency,
+            type=tx.type,
+            is_projected=projected,
+            source_type=source_type,
+            installment_info=inst_info,
+            category_id=str(tx.category_id) if tx.category_id else None,
+            category_name=tx.category.name if tx.category else None,
+            category_icon=tx.category.icon if tx.category else None,
+            category_color=tx.category.color if tx.category else None,
+            account_id=str(tx.account_id) if tx.account_id else None,
+            account_name=get_account_name(tx.account) if tx.account else None,
+            purchase_date=tx.date.isoformat() if is_card else None,
+            is_credit_card=is_card,
+        )
+
+    month_cache: dict[date, _CashForecastMonth] = {}
+
+    async def _collect_month(m_first: date) -> _CashForecastMonth:
+        if m_first in month_cache:
+            return month_cache[m_first]
+        m_start, m_end = _month_bounds(m_first)
+        flows = _CashForecastMonth()
+        loaders = (
+            selectinload(Transaction.account),
+            selectinload(Transaction.category),
+        )
+
+        # Posted rows whose money has already moved.
+        if m_start <= today:
+            realized_rows = (
+                await session.execute(
+                    select(Transaction, flow_date_expr.label('flow_date'))
+                    .join(Account, Transaction.account_id == Account.id)
+                    .outerjoin(Category, Transaction.category_id == Category.id)
+                    .where(
+                        Transaction.workspace_id == workspace_id,
+                        Account.is_closed == False,
+                        flow_date_expr >= m_start,
+                        flow_date_expr <= min(today, m_end),
+                        Transaction.source != 'opening_balance',
+                        Transaction.status == 'posted',
+                        counts_as_pnl(),
+                        *acct_filter,
+                    )
+                    .options(*loaders)
+                )
+            ).all()
+            for tx, f_date in realized_rows:
+                if not _counts_as_user_pnl_row(tx):
+                    continue
+                amt = await _tx_primary(tx)
+                if tx.type == 'credit':
+                    flows.realized_income += amt
+                else:
+                    flows.realized_expenses += amt
+                flows.operations.append(_tx_operation(tx, f_date, amt, projected=False))
+
+        # Pending rows and rows whose money moves after today (future
+        # installments, card purchases on an invoice still to be paid).
+        forecast_rows = (
+            await session.execute(
+                select(Transaction, flow_date_expr.label('flow_date'))
+                .join(Account, Transaction.account_id == Account.id)
+                .outerjoin(Category, Transaction.category_id == Category.id)
+                .where(
+                    Transaction.workspace_id == workspace_id,
+                    Account.is_closed == False,
+                    flow_date_expr >= m_start,
+                    flow_date_expr <= m_end,
+                    Transaction.source != 'opening_balance',
+                    or_(
+                        Transaction.status == 'pending',
+                        flow_date_expr > today,
+                    ),
+                    counts_as_pnl(),
+                    *acct_filter,
+                )
+                .options(*loaders)
+            )
+        ).all()
+        for tx, f_date in forecast_rows:
+            if not _counts_as_user_pnl_row(tx):
+                continue
+            amt = await _tx_primary(tx)
+            if tx.type == 'credit':
+                flows.projected_income += amt
+            else:
+                flows.projected_expenses += amt
+            flows.operations.append(_tx_operation(tx, f_date, amt, projected=True))
+
+        if m_end >= today:
+            # Recurring rules that have not been turned into a row yet.
+            rec_stmt = (
+                select(RecurringTransaction)
+                .outerjoin(Category, RecurringTransaction.category_id == Category.id)
+                .where(
+                    RecurringTransaction.workspace_id == workspace_id,
+                    RecurringTransaction.is_active == True,
+                    RecurringTransaction.start_date <= m_end,
+                    or_(
+                        RecurringTransaction.category_id.is_(None),
+                        and_(
+                            Category.is_ignored.is_not(True),
+                            Category.treat_as_transfer.is_not(True),
+                        ),
+                    ),
+                )
+                .options(
+                    selectinload(RecurringTransaction.account),
+                    selectinload(RecurringTransaction.category),
+                )
+            )
+            if account_ids:
+                rec_stmt = rec_stmt.where(RecurringTransaction.account_id.in_(account_ids))
+            recurring_list = list((await session.execute(rec_stmt)).scalars().all())
+
+            materialized = await _materialized_recurring_occurrences(
+                session,
+                workspace_id,
+                {rec.id for rec in recurring_list},
+                m_start,
+                m_end + timedelta(days=1),
+            )
+            for rec in recurring_list:
+                occurrences = get_occurrences_in_range(
+                    start=rec.next_occurrence,
+                    frequency=rec.frequency,
+                    end_date=rec.end_date,
+                    range_start=m_start,
+                    range_end=m_end + timedelta(days=1),
+                    intended_day=rec.day_of_month or rec.start_date.day,
+                    weekend_adjustment=rec.weekend_adjustment,
+                )
+                for occ_date in occurrences:
+                    if occ_date <= today or (rec.id, occ_date) in materialized:
+                        continue
+                    amt = abs(await _to_primary(rec.amount, rec.currency))
+                    if rec.type == 'credit':
+                        flows.projected_income += amt
+                    else:
+                        flows.projected_expenses += amt
+                    flows.operations.append(CashForecastOperation(
+                        id=f'rec-{rec.id}-{occ_date.isoformat()}',
+                        date=occ_date.isoformat(),
+                        description=rec.description,
+                        amount=float(rec.amount),
+                        amount_primary=amt,
+                        currency=rec.currency,
+                        type=rec.type,
+                        is_projected=True,
+                        source_type='recurring',
+                        category_id=str(rec.category_id) if rec.category_id else None,
+                        category_name=rec.category.name if rec.category else None,
+                        category_icon=rec.category.icon if rec.category else None,
+                        category_color=rec.category.color if rec.category else None,
+                        account_id=str(rec.account_id) if rec.account_id else None,
+                        account_name=get_account_name(rec.account) if rec.account else None,
+                    ))
+
+            # Invoices still owed or to be received, on their promised day.
+            if account_ids is None:
+                claim_start = max(today + timedelta(days=1), m_start)
+                for claim in await invoice_forecast_service.claims_in_range(
+                    session, workspace_id, claim_start, m_end + timedelta(days=1)
+                ):
+                    claim_primary = abs(await _to_primary(claim.amount, claim.currency))
+                    if claim_primary == 0:
+                        continue
+                    is_rec = claim.direction == 'receivable'
+                    if is_rec:
+                        flows.projected_income += claim_primary
+                    else:
+                        flows.projected_expenses += claim_primary
+                    flows.operations.append(CashForecastOperation(
+                        id=f'claim-{claim.due_date.isoformat()}-{claim.amount}',
+                        date=claim.due_date.isoformat(),
+                        description='Fatura a receber' if is_rec else 'Fatura a pagar',
+                        amount=float(claim.amount),
+                        amount_primary=claim_primary,
+                        currency=claim.currency,
+                        type='credit' if is_rec else 'debit',
+                        is_projected=True,
+                        source_type='claim',
+                    ))
+
+        month_cache[m_first] = flows
+        return flows
+
+    async def _card_float(cutoff: date, from_date: date) -> float:
+        """Card purchases already deducted from account balances at cutoff
+        whose money only leaves on or after from_date (net of refunds)."""
+        rows = (
+            await session.execute(
+                select(Transaction)
+                .join(Account, Transaction.account_id == Account.id)
+                .outerjoin(Category, Transaction.category_id == Category.id)
+                .where(
+                    Transaction.workspace_id == workspace_id,
+                    Account.is_closed == False,
+                    Account.type == 'credit_card',
+                    Transaction.status == 'posted',
+                    Transaction.source != 'opening_balance',
+                    Transaction.date <= min(cutoff, today),
+                    flow_date_expr >= from_date,
+                    counts_as_pnl(),
+                    *acct_filter,
+                )
+                .options(selectinload(Transaction.category))
+            )
+        ).scalars().all()
+        total = 0.0
+        for tx in rows:
+            if not _counts_as_user_pnl_row(tx):
+                continue
+            amt = await _tx_primary(tx)
+            total += amt if tx.type == 'debit' else -amt
+        return total
+
+    # (opening balance, raw account balance, card adjustment, chained?)
+    start_cache: dict[date, tuple[float, Optional[float], float, bool]] = {}
+
+    async def _start_info(m_first: date) -> tuple[float, Optional[float], float, bool]:
+        pending_chain: list[date] = []
+        cur = m_first
+        while cur > curr_first and cur not in start_cache:
+            pending_chain.append(cur)
+            cur = _add_months(cur, -1)
+        if cur not in start_cache:
+            c_start, _ = _month_bounds(cur)
+            prev_end = c_start - timedelta(days=1)
+            raw = await _balance_at(
+                session,
+                workspace_id,
+                prev_end,
+                primary_currency_hint=primary_currency,
+                account_ids=account_ids,
+            )
+            adj = await _card_float(prev_end, c_start)
+            start_cache[cur] = (raw + adj, raw, adj, False)
+        for m in reversed(pending_chain):
+            prev = _add_months(m, -1)
+            prev_flows = await _collect_month(prev)
+            prev_surplus = prev_flows.total_income - prev_flows.total_expenses
+            start_cache[m] = (start_cache[prev][0] + prev_surplus, None, 0.0, True)
+        return start_cache[m_first]
+
+    # Selected month
+    flows = await _collect_month(target_month)
+    start_total, start_raw, start_adj, start_chained = await _start_info(target_month)
+    is_current_month = target_month == curr_first
+
+    current_balance = None
+    if is_current_month:
+        current_balance = (
+            await _balance_at(
+                session,
+                workspace_id,
+                today,
+                primary_currency_hint=primary_currency,
+                account_ids=account_ids,
+            )
+            + await _card_float(today, today + timedelta(days=1))
+        )
+
+    operations = sorted(
+        flows.operations,
+        key=lambda op: (op.date, 1 if op.is_projected else 0, op.description),
+    )
+    running = start_total
+    for op in operations:
+        running += op.amount_primary if op.type == 'credit' else -op.amount_primary
+        op.running_balance = round(running, 2)
+
+    total_income = round(flows.total_income, 2)
+    total_expenses = round(flows.total_expenses, 2)
+    monthly_surplus = round(total_income - total_expenses, 2)
+
+    selected_month_summary = CashForecastMonthSummary(
+        month=target_month.strftime('%Y-%m'),
+        starting_balance=round(start_total, 2),
+        starting_balance_accounts=round(start_raw, 2) if start_raw is not None else None,
+        starting_card_adjustment=round(start_adj, 2),
+        starting_from_projection=start_chained,
+        current_balance=round(current_balance, 2) if current_balance is not None else None,
+        realized_income=round(flows.realized_income, 2),
+        projected_income=round(flows.projected_income, 2),
+        total_income=total_income,
+        realized_expenses=round(flows.realized_expenses, 2),
+        projected_expenses=round(flows.projected_expenses, 2),
+        total_expenses=total_expenses,
+        monthly_surplus=monthly_surplus,
+        projected_ending_balance=round(start_total + monthly_surplus, 2),
+        is_current_month=is_current_month,
+    )
+
+    month_names = {
+        1: 'Jan', 2: 'Fev', 3: 'Mar', 4: 'Abr', 5: 'Mai', 6: 'Jun',
+        7: 'Jul', 8: 'Ago', 9: 'Set', 10: 'Out', 11: 'Nov', 12: 'Dez',
+    }
+    multi_month_projection: list[CashForecastMultiMonthItem] = []
+    for offset in range(-2, 6):
+        m_first = _add_months(curr_first, offset)
+        m_flows = await _collect_month(m_first)
+        m_start_total = (await _start_info(m_first))[0]
+        m_surplus = round(m_flows.total_income - m_flows.total_expenses, 2)
+        multi_month_projection.append(CashForecastMultiMonthItem(
+            month=m_first.strftime('%Y-%m'),
+            label=f'{month_names[m_first.month]} {m_first.year}',
+            starting_balance=round(m_start_total, 2),
+            total_income=round(m_flows.total_income, 2),
+            total_expenses=round(m_flows.total_expenses, 2),
+            monthly_surplus=m_surplus,
+            projected_ending_balance=round(m_start_total + m_surplus, 2),
+            is_current_month=m_first == curr_first,
+            is_past=m_first < curr_first,
+        ))
+
+    return CashForecastResponse(
+        selected_month=selected_month_summary,
+        multi_month_projection=multi_month_projection,
+        operations=operations,
+        currency=primary_currency,
     )

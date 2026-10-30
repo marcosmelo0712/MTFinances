@@ -2821,3 +2821,173 @@ async def test_custom_dates_override_indian_yearly_ytd(
         assert service.call_args.kwargs['financial_year_start_month'] == 4
     finally:
         app.dependency_overrides.pop(current_workspace, None)
+
+
+
+async def test_cash_forecast_api_endpoint(client, auth_headers, monkeypatch):
+    from app.schemas.report import (
+        CashForecastResponse,
+        CashForecastMonthSummary,
+        CashForecastMultiMonthItem,
+        CashForecastOperation,
+    )
+    context = SimpleNamespace(
+        workspace=SimpleNamespace(id=uuid.uuid4(), tax_jurisdiction=None),
+        user_id=uuid.uuid4(), user=SimpleNamespace(primary_currency="USD"),
+    )
+
+    async def override_workspace():
+        return context
+
+    dummy_response = CashForecastResponse(
+        selected_month=CashForecastMonthSummary(
+            month="2026-10",
+            starting_balance=1000.0,
+            current_balance=1200.0,
+            realized_income=500.0,
+            projected_income=300.0,
+            total_income=800.0,
+            realized_expenses=200.0,
+            projected_expenses=100.0,
+            total_expenses=300.0,
+            monthly_surplus=500.0,
+            projected_ending_balance=1500.0,
+            is_current_month=True,
+        ),
+        multi_month_projection=[],
+        operations=[
+            CashForecastOperation(
+                id="tx-1",
+                date="2026-10-05",
+                description="Salary",
+                amount=500.0,
+                amount_primary=500.0,
+                currency="USD",
+                type="credit",
+                is_projected=False,
+                source_type="posted",
+            )
+        ],
+        currency="USD",
+    )
+
+    service = AsyncMock(return_value=dummy_response)
+    monkeypatch.setattr(report_service, "get_cash_forecast_report", service)
+    app.dependency_overrides[current_workspace] = override_workspace
+    try:
+        res = await client.get("/api/reports/cash-forecast?month=2026-10", headers=auth_headers)
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["selected_month"]["month"] == "2026-10"
+        assert data["selected_month"]["monthly_surplus"] == 500.0
+        assert len(data["operations"]) == 1
+        assert data["operations"][0]["description"] == "Salary"
+    finally:
+        app.dependency_overrides.pop(current_workspace, None)
+
+
+@pytest.mark.asyncio
+async def test_cash_forecast_service_with_real_data(session: AsyncSession, test_user, test_workspace):
+    """Run the real service (no mocking) over posted, pending and recurring rows."""
+    from app.services.report_service import get_cash_forecast_report
+
+    today = date.today()
+    account = await _make_manual_account(session, test_user.id, "Forecast Real")
+    await _create_transaction(
+        session, test_user.id, account.id, 1000, "credit", today.replace(day=1), source="opening_balance"
+    )
+    await _create_transaction(session, test_user.id, account.id, 200, "credit", today)
+    await _create_transaction(session, test_user.id, account.id, 50, "debit", today)
+
+    pending = await _create_transaction(
+        session, test_user.id, account.id, 80, "debit", today + timedelta(days=3)
+    )
+    pending.status = "pending"
+    await session.commit()
+
+    await _make_recurring(
+        session, test_user.id, account.id, 120, "debit", "monthly",
+        description="Aluguel", day_of_month=min(28, today.day + 1),
+        start_date=today - timedelta(days=60), next_occurrence=today + timedelta(days=1),
+    )
+
+    report = await get_cash_forecast_report(
+        session, test_workspace.id, test_user.id, month=today.strftime("%Y-%m")
+    )
+
+    assert report.selected_month.month == today.strftime("%Y-%m")
+    assert report.selected_month.realized_income >= 200
+    assert len(report.operations) >= 3
+    assert len(report.multi_month_projection) > 0
+
+
+@pytest.mark.asyncio
+async def test_cash_forecast_buckets_card_spend_by_invoice_due_date(
+    session: AsyncSession, test_user, test_workspace
+):
+    """Card purchases land in the month the invoice falls due, never the purchase month,
+    and are not subtracted twice (once from the card balance, once at the due date)."""
+    from app.services.report_service import _add_months, get_cash_forecast_report
+
+    today = date.today()
+    cur_first = today.replace(day=1)
+    next_first = _add_months(cur_first, 1)
+
+    checking = await _make_manual_account(session, test_user.id, "Forecast Checking")
+    card = await _make_manual_account(
+        session, test_user.id, "Forecast Card", acct_type="credit_card"
+    )
+    await _create_transaction(
+        session, test_user.id, checking.id, 5000, "credit",
+        cur_first - timedelta(days=40), source="opening_balance",
+    )
+
+    def card_purchase(description: str, amount: int, purchased: date, due: date) -> Transaction:
+        return Transaction(
+            id=uuid.uuid4(), user_id=test_user.id, account_id=card.id,
+            description=description, amount=Decimal(amount), date=purchased,
+            effective_date=due, type="debit", source="manual", currency="BRL",
+            status="posted", created_at=datetime.now(timezone.utc),
+        )
+
+    # Bought last month, invoice falls due this month.
+    session.add(card_purchase("Compra mes passado", 200, cur_first - timedelta(days=10), cur_first + timedelta(days=5)))
+    # Bought today, invoice falls due next month.
+    session.add(card_purchase("Compra de hoje", 300, today, next_first + timedelta(days=4)))
+    await session.commit()
+
+    current = await get_cash_forecast_report(
+        session, test_workspace.id, test_user.id, month=cur_first.strftime("%Y-%m")
+    )
+    nxt = await get_cash_forecast_report(
+        session, test_workspace.id, test_user.id, month=next_first.strftime("%Y-%m")
+    )
+
+    cur_ops = {op.description: op for op in current.operations}
+    next_ops = {op.description: op for op in nxt.operations}
+
+    # Bucketed by due date, not purchase date.
+    assert "Compra mes passado" in cur_ops
+    assert "Compra de hoje" not in cur_ops
+    assert "Compra de hoje" in next_ops
+    assert "Compra mes passado" not in next_ops
+
+    bought_today = next_ops["Compra de hoje"]
+    assert bought_today.is_credit_card is True
+    assert bought_today.purchase_date == today.isoformat()
+    assert bought_today.date == (next_first + timedelta(days=4)).isoformat()
+
+    # Opening balance: 5000 in checking, minus the 200 already sitting on the card
+    # balance, plus that 200 added back because its invoice is still to be paid.
+    assert current.selected_month.starting_balance_accounts == 4800.0
+    assert current.selected_month.starting_card_adjustment == 200.0
+    assert current.selected_month.starting_balance == 5000.0
+    assert current.selected_month.total_expenses == 200.0
+    assert current.selected_month.projected_ending_balance == 4800.0
+
+    # Next month is chained from this month's projected ending balance.
+    assert nxt.selected_month.starting_from_projection is True
+    assert nxt.selected_month.starting_balance_accounts is None
+    assert nxt.selected_month.starting_balance == current.selected_month.projected_ending_balance
+    assert nxt.selected_month.total_expenses == 300.0
+    assert nxt.selected_month.projected_ending_balance == 4500.0

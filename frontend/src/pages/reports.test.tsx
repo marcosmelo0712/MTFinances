@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
     netWorth: vi.fn(),
     incomeExpenses: vi.fn(),
     cashFlow: vi.fn(),
+    cashForecast: vi.fn(),
   },
   // The page reads the workspace timezone to tell a balance that is already
   // negative from one that crosses later. Unresolved here, which lands on the
@@ -332,5 +333,16 @@ describe('Reports page, cash-flow runway', () => {
     await screen.findAllByText('$1,000.00')
 
     expect(screen.queryByTestId('cash-flow-runway')).not.toBeInTheDocument()
+  })
+})
+
+
+describe("Reports page, cash-forecast tab", () => {
+  it("renders Cash Forecast tab and calls reports.cashForecast", async () => {
+    const { user } = renderWithProviders(<ReportsPage />)
+    await waitFor(() => expect(api.reports.netWorth).toHaveBeenCalled())
+
+    await user.click(screen.getByRole("button", { name: t("reports.cashForecast") }))
+    await waitFor(() => expect(api.reports.cashForecast).toHaveBeenCalled())
   })
 })
