@@ -823,6 +823,7 @@ async def _match_pluggy_category(
     workspace_id: uuid.UUID,
     pluggy_category: Optional[str],
     enabled: bool = True,
+    tx_type: Optional[str] = None,
 ) -> Optional[uuid.UUID]:
     # `enabled` is the resolved value of the global `use_provider_categories`
     # admin setting. Off = sync skips the provider->user category mapping
@@ -830,10 +831,16 @@ async def _match_pluggy_category(
     # source of truth. Default keeps the historical behavior.
     if not enabled or not pluggy_category:
         return None
-    # Try exact match first, then prefix before " - " (e.g. "Transfer - PIX" → "Transfer")
-    app_name = PLUGGY_CATEGORY_MAP.get(pluggy_category)
-    if not app_name and " - " in pluggy_category:
-        app_name = PLUGGY_CATEGORY_MAP.get(pluggy_category.split(" - ")[0])
+    # "Credit card payment" is omitted from PLUGGY_CATEGORY_MAP because Nubank
+    # tags "Parcelamento de Fatura" debit rows with it, which are real charges.
+    # On credit rows, however, it is always a credit-card bill payment.
+    if pluggy_category == "Credit card payment" and tx_type == "credit":
+        app_name: Optional[str] = "Transferências"
+    else:
+        # Try exact match first, then prefix before " - " (e.g. "Transfer - PIX" → "Transfer")
+        app_name = PLUGGY_CATEGORY_MAP.get(pluggy_category)
+        if not app_name and " - " in pluggy_category:
+            app_name = PLUGGY_CATEGORY_MAP.get(pluggy_category.split(" - ")[0])
     if not app_name:
         return None
     # Scope to the connection's workspace: a user in multiple workspaces owns
@@ -1532,10 +1539,12 @@ async def _find_synced_duplicate(
     for candidate in result.scalars():
         if candidate.external_id and candidate.external_id.startswith("bill_charge:"):
             continue
-        if token_overlap(
-            candidate.original_description or candidate.description,
-            txn_data.description,
-        ) >= 0.7:
+        cand_desc = candidate.original_description or candidate.description
+        if token_overlap(cand_desc, txn_data.description) >= 0.7 or (
+            txn_data.type == "credit"
+            and _is_bill_payment_desc(cand_desc)
+            and _is_bill_payment_desc(txn_data.description)
+        ):
             return candidate
 
     # Path 3: exact posted/transacted timestamp fingerprint. Some SimpleFIN
@@ -1600,6 +1609,15 @@ async def _find_synced_duplicate(
         unclaimed_only=True,
         exclude_external_ids=incoming_external_ids,
     )
+
+
+def _is_bill_payment_desc(description: Optional[str]) -> bool:
+    """Return True when description is a standard credit-card bill payment label."""
+    if not description:
+        return False
+    from app.services._query_filters import _CREDIT_CARD_BILL_PAYMENT_DESCRIPTIONS
+
+    return description.strip().lower() in _CREDIT_CARD_BILL_PAYMENT_DESCRIPTIONS
 
 
 async def _cleanup_phantom_duplicates(
@@ -1672,10 +1690,13 @@ async def _cleanup_phantom_duplicates(
                 and (tx.external_id in live) == (sibling.external_id in live)
             ):
                 continue
-            if token_overlap(
-                sibling.original_description or sibling.description,
-                tx.original_description or tx.description,
-            ) >= 0.9:
+            sib_desc = sibling.original_description or sibling.description
+            tx_desc = tx.original_description or tx.description
+            if token_overlap(sib_desc, tx_desc) >= 0.9 or (
+                tx.type == "credit"
+                and _is_bill_payment_desc(sib_desc)
+                and _is_bill_payment_desc(tx_desc)
+            ):
                 await session.delete(tx)
                 touched.add(tx.account_id)
                 break
@@ -2136,6 +2157,8 @@ async def sync_connection(
                 session.add(account)
                 await session.flush()
 
+            is_cc_account = account.type == "credit_card"
+
             # Fetch the bills feed before transactions so transaction → bill
             # FK resolution happens in-memory (no N+1). Empty dict for non-CC
             # accounts or providers without /bills.
@@ -2143,19 +2166,57 @@ async def sync_connection(
                 session, user_id, account, provider, credentials
             )
 
-            # Fetch and sync transactions. The 14-day rewind is on Pluggy's
-            # `createdAt` (when their row was inserted), so it covers two
-            # cases: (1) PENDING transactions that POSTED since last sync,
-            # (2) any rows Pluggy ingested late but backdated. Dedup on
-            # external_id below handles overlap cheaply.
-            since = (
-                connection.last_sync_at.date() - timedelta(days=14)
-                if connection.last_sync_at
-                else None
-            )
+            # Fetch and sync transactions. The default rewind (45 days for
+            # credit cards, 14 days otherwise) is on Pluggy's `createdAt`, so
+            # it covers full billing cycles when a bill closes and turns older
+            # pending charges into posted rows with `billId`, plus late
+            # backdated settlements. Additionally, rewind far enough to reach
+            # the oldest synced pending (or unbilled CC) transaction up to
+            # 35 days in the future so month-old open-cycle charges always
+            # reconcile once they settle. Dedup below handles overlap cheaply.
+            if connection.last_sync_at:
+                lookback_days = 45 if is_cc_account else 14
+                since = connection.last_sync_at.date() - timedelta(days=lookback_days)
+                unsettled_clauses = [Transaction.status == "pending"]
+                if is_cc_account:
+                    unsettled_clauses.append(Transaction.bill_id.is_(None))
+                oldest_unsettled = (
+                    await session.execute(
+                        select(
+                            func.min(Transaction.created_at),
+                            func.min(Transaction.date),
+                        ).where(
+                            Transaction.account_id == account.id,
+                            Transaction.source == "sync",
+                            Transaction.is_ignored == False,
+                            Transaction.date <= app_today() + timedelta(days=35),
+                            or_(*unsettled_clauses),
+                        )
+                    )
+                ).one()
+                oldest_created_at, oldest_tx_date = oldest_unsettled
+                if oldest_created_at is not None and oldest_tx_date is not None:
+                    unsettled_since = (
+                        min(oldest_created_at.date(), oldest_tx_date)
+                        - timedelta(days=2)
+                    )
+                    since = min(since, unsettled_since)
+            else:
+                since = None
             transactions_data = await provider.get_transactions(
                 credentials, acc_data.external_id, since, payee_source=payee_source
             )
+
+            def _sync_bill_linkage(target_tx: Transaction, bill_ext_id: Optional[str]) -> None:
+                """Link a synced transaction to its bill and bank due date unless user overrode it."""
+                if not bill_ext_id or target_tx.effective_bill_date is not None:
+                    return
+                matched_bill = bills_by_external_id.get(bill_ext_id)
+                if matched_bill is not None and target_tx.bill_id != matched_bill.id:
+                    target_tx.bill_id = matched_bill.id
+                    apply_effective_date(
+                        target_tx, account, bill_due_date=matched_bill.due_date
+                    )
 
             # Every id the provider returned, pending ones included, so the
             # phantom cleanup still sees a pending row the filter below skips.
@@ -2201,16 +2262,7 @@ async def sync_connection(
                     # User's manual override wins: if effective_bill_date is
                     # set, we don't touch bill_id or effective_date — the
                     # user has explicitly overridden the auto bucketing.
-                    if (
-                        txn_data.bill_external_id
-                        and existing_tx.effective_bill_date is None
-                    ):
-                        bill = bills_by_external_id.get(txn_data.bill_external_id)
-                        if bill is not None and existing_tx.bill_id != bill.id:
-                            existing_tx.bill_id = bill.id
-                            apply_effective_date(
-                                existing_tx, account, bill_due_date=bill.due_date
-                            )
+                    _sync_bill_linkage(existing_tx, txn_data.bill_external_id)
                     continue
 
                 # Pass 2: Fuzzy match against manual transactions
@@ -2243,25 +2295,20 @@ async def sync_connection(
                             txn_data,
                             replace_external_id=synced_dup.source == "sync",
                         )
-                        if (
-                            txn_data.bill_external_id
-                            and synced_dup.effective_bill_date is None
-                        ):
-                            bill = bills_by_external_id.get(txn_data.bill_external_id)
-                            if bill is not None and synced_dup.bill_id != bill.id:
-                                synced_dup.bill_id = bill.id
-                                apply_effective_date(
-                                    synced_dup, account, bill_due_date=bill.due_date
-                                )
+                        _sync_bill_linkage(synced_dup, txn_data.bill_external_id)
                     elif synced_dup.external_id != txn_data.external_id:
                         # Same logical posted row re-keyed by a provider such
                         # as SimpleFIN. Keep the user's row and move its
                         # idempotency key forward instead of inserting a twin.
+                        # Never let an incoming pending twin overwrite a
+                        # posted row's settled bill_id (advanced installments).
                         _merge_sync_metadata(
                             synced_dup,
                             txn_data,
                             replace_external_id=synced_dup.source == "sync",
                         )
+                        if txn_data.status == "posted" or synced_dup.bill_id is None:
+                            _sync_bill_linkage(synced_dup, txn_data.bill_external_id)
                     continue
 
                 incoming_currency = (
@@ -2276,6 +2323,7 @@ async def sync_connection(
                         workspace_id,
                         txn_data.pluggy_category,
                         enabled=use_provider_cats,
+                        tx_type=txn_data.type,
                     )
 
                 sync_payee_id = None

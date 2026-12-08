@@ -5788,3 +5788,93 @@ async def test_ensure_group_relocates_wallet_when_connection_moves_workspaces(
     assert group.connection_id == conn.id
     assert group.workspace_id == test_workspace.id
     assert group.name == "Moved Wallet"
+
+
+@pytest.mark.asyncio
+async def test_sync_connection_rewinds_since_for_older_pending_or_unbilled_cc_transactions(
+    session: AsyncSession, test_user, test_workspace,
+):
+    """When a CC bill closes, older open-cycle transactions (created >14 days
+    before last_sync_at) still have status='pending' and bill_id=None in DB
+    while the provider keeps their original createdAt. sync_connection must
+    rewind `since` far enough to re-fetch and link them to the closed bill."""
+    from app.models.credit_card_bill import CreditCardBill
+
+    conn = await _make_connection(session, test_user.id, "Rewind Bill Bank")
+    conn.workspace_id = test_workspace.id
+    conn.last_sync_at = datetime(2026, 11, 2, 12, 0, tzinfo=timezone.utc)
+
+    cc_account = Account(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        connection_id=conn.id,
+        external_id="cc-acc-1",
+        name="Nubank",
+        type="credit_card",
+        balance=Decimal("100.00"),
+        currency="BRL",
+        statement_close_day=1,
+        payment_due_day=8,
+    )
+    session.add(cc_account)
+    await session.flush()
+
+    old_pending_tx = Transaction(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        account_id=cc_account.id,
+        external_id="tx-oct-1",
+        description="COMPRA OUTUBRO",
+        amount=Decimal("120.00"),
+        currency="BRL",
+        date=date(2026, 10, 1),
+        effective_date=date(2026, 11, 8),
+        type="debit",
+        source="sync",
+        status="pending",
+        bill_id=None,
+        created_at=datetime(2026, 10, 3, 23, 55, tzinfo=timezone.utc),
+    )
+    session.add(old_pending_tx)
+    await session.commit()
+
+    nov_bill = BillData(
+        external_id="bill-nov-2026",
+        due_date=date(2026, 11, 9),
+        total_amount=Decimal("120.00"),
+        currency="BRL",
+    )
+    settled_tx = TransactionData(
+        external_id="tx-oct-1",
+        description="COMPRA OUTUBRO",
+        amount=Decimal("120.00"),
+        date=date(2026, 10, 1),
+        type="debit",
+        currency="BRL",
+        status="posted",
+        bill_external_id="bill-nov-2026",
+    )
+    mock_provider = _cc_provider_mock(bills=[nov_bill], transactions=[settled_tx])
+
+    p1, p2, p3 = _patch_sync_helpers()
+    with patch("app.services.connection_service.get_provider", return_value=mock_provider), \
+         patch("app.services.connection_service.app_today", return_value=date(2026, 11, 19)), \
+         p1, p2, p3:
+        await sync_connection(session, conn.id, test_workspace.id, test_user.id)
+
+    passed_since = mock_provider.get_transactions.call_args.args[2]
+    assert passed_since is not None
+    assert passed_since <= date(2026, 9, 29), (
+        f"expected since <= 2026-09-29 to cover 2026-10-01 pending tx, got {passed_since}"
+    )
+
+    bill_row = (await session.execute(
+        select(CreditCardBill).where(CreditCardBill.external_id == "bill-nov-2026")
+    )).scalar_one()
+    await session.refresh(old_pending_tx)
+    assert old_pending_tx.status == "posted"
+    assert old_pending_tx.bill_id == bill_row.id
+    assert old_pending_tx.effective_date == date(2026, 11, 9)
+

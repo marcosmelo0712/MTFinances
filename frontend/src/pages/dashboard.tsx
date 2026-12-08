@@ -50,6 +50,7 @@ import { extractApiError } from '@/lib/api-errors'
 import { TransactionCalendarView } from '@/components/transaction-calendar-view'
 import { TransactionsViewSwitcher, type TransactionsViewMode } from '@/components/transactions-view-switcher'
 import { RuleDialog, type RuleDialogInitialData } from '@/components/rule-dialog'
+import { MonthlyContributionPlanCard } from '@/components/reports/MonthlyContributionPlanCard'
 import { usePrivacyMode } from '@/hooks/use-privacy-mode'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useAuth } from '@/contexts/auth-context'
@@ -1215,6 +1216,17 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
+
+      {/* Plano de Aporte do Mês (Reserva + Carteira Boglehead) */}
+      <div className="mb-5">
+        <MonthlyContributionPlanCard
+          saldoAtualContas={availableBalance}
+          despesaMensalReferencia={projectedExpenses > 0 ? projectedExpenses : expenses}
+          monthLabel={monthLabelStr}
+          selectedMonth={selectedMonth}
+          accountIds={acctIds}
+        />
+      </div>
 
       {/* Period Transactions */}
       <div>

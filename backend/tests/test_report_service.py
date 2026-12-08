@@ -2991,3 +2991,77 @@ async def test_cash_forecast_buckets_card_spend_by_invoice_due_date(
     assert nxt.selected_month.starting_balance == current.selected_month.projected_ending_balance
     assert nxt.selected_month.total_expenses == 300.0
     assert nxt.selected_month.projected_ending_balance == 4500.0
+    assert current.selected_month.is_current_month is True
+    assert current.selected_month.is_next_month is False
+    assert nxt.selected_month.is_current_month is False
+    assert nxt.selected_month.is_next_month is True
+    assert bought_today.transaction_id is not None
+
+
+@pytest.mark.asyncio
+async def test_cash_forecast_excludes_credit_card_bill_payment_credits(
+    session: AsyncSession, test_user: User, test_workspace
+):
+    """Unpaired/uncategorized credit-card bill payment credits (e.g. Inter's
+    'Pagamento recebido' or 'PAGAMENTO DE FATURA') must never be counted as
+    income in the cash forecast report."""
+    from app.services.report_service import get_cash_forecast_report
+
+    today = date.today()
+    cur_first = today.replace(day=1)
+
+    checking = await _make_manual_account(session, test_user.id, "Inter Checking")
+    card = await _make_manual_account(
+        session, test_user.id, "Credito Inter", acct_type="credit_card"
+    )
+    salary = await _create_transaction(
+        session, test_user.id, checking.id, 3000, "credit", cur_first
+    )
+    salary.description = "Salário"
+    # Unpaired, uncategorized credit-card bill payment credits (realized and pending)
+    session.add(
+        Transaction(
+            id=uuid.uuid4(),
+            user_id=test_user.id,
+            account_id=card.id,
+            description="Pagamento recebido",
+            amount=Decimal("2214.07"),
+            date=cur_first,
+            effective_date=cur_first,
+            type="credit",
+            source="sync",
+            currency="BRL",
+            status="posted",
+            raw_data={"category": "Credit card payment", "operationType": "PAGAMENTO_FATURA"},
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+    session.add(
+        Transaction(
+            id=uuid.uuid4(),
+            user_id=test_user.id,
+            account_id=card.id,
+            description="PAGAMENTO DE FATURA",
+            amount=Decimal("249.70"),
+            date=cur_first,
+            effective_date=cur_first,
+            type="credit",
+            source="sync",
+            currency="BRL",
+            status="pending",
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+    await session.commit()
+
+    report = await get_cash_forecast_report(
+        session, test_workspace.id, test_user.id, month=cur_first.strftime("%Y-%m")
+    )
+    op_descriptions = [op.description for op in report.operations]
+    assert "Salário" in op_descriptions
+    assert "Pagamento recebido" not in op_descriptions
+    assert "PAGAMENTO DE FATURA" not in op_descriptions
+    assert report.selected_month.realized_income == 3000.0
+    assert report.selected_month.projected_income == 0.0
+    assert report.selected_month.total_income == 3000.0
+

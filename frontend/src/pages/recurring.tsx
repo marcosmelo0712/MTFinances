@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { getAccountName, sortAccountsByDisplayName } from '@/lib/account-utils'
 import { useTranslation } from 'react-i18next'
 import { useDisplayLocale, useDateLocale } from '@/hooks/use-display-locale'
@@ -62,6 +63,7 @@ export default function RecurringPage() {
 
 function RecurringTab() {
   const { t } = useTranslation()
+  const [searchParams, setSearchParams] = useSearchParams()
   const locale = useDisplayLocale()
   const dateLocale = useDateLocale()
   const { mask } = usePrivacyMode()
@@ -77,6 +79,19 @@ function RecurringTab() {
     queryKey: ['recurring'],
     queryFn: recurringApi.list,
   })
+
+  const editParamId = searchParams.get('edit')
+  useEffect(() => {
+    if (!editParamId || !recurringList) return
+    const target = recurringList.find((r) => r.id === editParamId)
+    if (target) {
+      setEditing(target)
+      setDialogOpen(true)
+      const next = new URLSearchParams(searchParams)
+      next.delete('edit')
+      setSearchParams(next, { replace: true })
+    }
+  }, [editParamId, recurringList, searchParams, setSearchParams])
 
   const { data: categoriesList } = useQuery({
     queryKey: ['categories'],

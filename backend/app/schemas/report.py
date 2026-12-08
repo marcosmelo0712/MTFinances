@@ -74,7 +74,7 @@ class CashForecastOperation(BaseModel):
     currency: str
     type: str  # debit, credit
     is_projected: bool
-    source_type: str  # posted, pending, recurring, installment, claim
+    source_type: str  # posted, pending, recurring, installment, claim, card
     installment_info: str | None = None  # e.g. '3/12'
     category_id: str | None = None
     category_name: str | None = None
@@ -87,6 +87,9 @@ class CashForecastOperation(BaseModel):
     # due date, the day the money actually leaves the account.
     purchase_date: str | None = None
     is_credit_card: bool = False
+    transaction_id: str | None = None
+    recurring_id: str | None = None
+    invoice_id: str | None = None
 
 
 class CashForecastMonthSummary(BaseModel):
@@ -108,6 +111,7 @@ class CashForecastMonthSummary(BaseModel):
     monthly_surplus: float
     projected_ending_balance: float
     is_current_month: bool
+    is_next_month: bool = False
 
 
 class CashForecastMultiMonthItem(BaseModel):
@@ -119,6 +123,7 @@ class CashForecastMultiMonthItem(BaseModel):
     monthly_surplus: float
     projected_ending_balance: float
     is_current_month: bool
+    is_next_month: bool = False
     is_past: bool
 
 

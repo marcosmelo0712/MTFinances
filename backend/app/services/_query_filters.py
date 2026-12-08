@@ -119,19 +119,75 @@ def is_not_ignored():
     )
 
 
+_CREDIT_CARD_BILL_PAYMENT_DESCRIPTIONS: tuple[str, ...] = (
+    "pagamento recebido",
+    "pagamento de fatura",
+    "pagto debito automatico",
+    "pagto débito automático",
+    "pagamento on line",
+    "pagamento online",
+    "pagamento fatura",
+)
+
+
+def is_credit_card_bill_payment_credit_row(tx: Transaction) -> bool:
+    """Return True when a loaded Transaction row is a credit-card bill payment credit."""
+    if tx.type != "credit":
+        return False
+    acct = tx.__dict__.get("account")
+    if acct is not None and acct.type != "credit_card":
+        return False
+    desc = (tx.description or "").strip().lower()
+    raw = tx.raw_data if isinstance(tx.raw_data, dict) else {}
+    is_bill_payment = (
+        desc in _CREDIT_CARD_BILL_PAYMENT_DESCRIPTIONS
+        or raw.get("operationType") == "PAGAMENTO_FATURA"
+        or raw.get("category") == "Credit card payment"
+    )
+    if not is_bill_payment:
+        return False
+    return (
+        acct is not None
+        or raw.get("operationType") == "PAGAMENTO_FATURA"
+        or raw.get("category") == "Credit card payment"
+    )
+
+
+def _is_credit_card_bill_payment_credit():
+    """SQL filter: credit-card bill payment credits on a credit_card account.
+
+    When a credit card bill is paid, the card issuer posts a credit row on the
+    credit_card account (e.g. 'Pagamento recebido', 'PAGAMENTO DE FATURA',
+    'PAGTO DEBITO AUTOMATICO'). Even when unpaired or uncategorized (such as
+    when a bank posts a re-keyed posted payment alongside an already-paired
+    pending payment), a bill payment credit on a credit_card account is a debt
+    repayment (transfer), never P&L income or a bill-reducing merchant refund.
+    """
+    desc_lower = func.lower(func.trim(func.coalesce(Transaction.description, "")))
+    return and_(
+        Transaction.type == "credit",
+        Transaction.account_id.in_(
+            select(Account.id).where(Account.type == "credit_card")
+        ),
+        desc_lower.in_(_CREDIT_CARD_BILL_PAYMENT_DESCRIPTIONS),
+    )
+
+
 def is_transfer():
     """SQL filter: the row is a transfer rather than income or expense.
 
-    Either both legs were matched (`transfer_pair_id` set), or the row sits
+    Either both legs were matched (`transfer_pair_id` set), the row sits
     in a category flagged `treat_as_transfer` (one-sided movements such as
-    an investment application). Same reading the transactions calendar uses
-    when it marks a day as having a transfer.
+    an investment application), or it is a credit-card bill payment credit.
+    Same reading the transactions calendar uses when it marks a day as having
+    a transfer.
     """
     return or_(
         Transaction.transfer_pair_id.is_not(None),
         Transaction.category_id.in_(
             select(Category.id).where(Category.treat_as_transfer.is_(True))
         ),
+        _is_credit_card_bill_payment_credit(),
     )
 
 
@@ -143,6 +199,8 @@ def counts_as_pnl():
       - transactions in categories flagged `treat_as_transfer` (one-sided
         movements like investment applications where the counterpart is
         an Asset/Holding, not another Account),
+      - credit-card bill payment credits on credit_card accounts (e.g.
+        'Pagamento recebido', 'PAGAMENTO DE FATURA'),
       - transactions flagged `is_ignored=True` (user-marked as not to be reported),
       - transactions flagged `exclude_from_pnl=True` (kept in balance,
         omitted from income and expense calculations),
@@ -163,6 +221,7 @@ def counts_as_pnl():
         # over-recorded expense from when the receiver paid the full
         # parent transaction. So we keep credits, drop debits.
         ~and_(Transaction.source == "settlement", Transaction.type == "debit"),
+        ~_is_credit_card_bill_payment_credit(),
         or_(
             Transaction.category_id.is_(None),
             Transaction.category_id.not_in(
@@ -189,6 +248,7 @@ def counts_on_bill():
 
     Kept out, because they are genuinely not charges on this bill:
       - paired transfers (the bill *payment* is not a purchase),
+      - credit-card bill payment credits (even if unpaired/uncategorized),
       - settlement debits (a repayment of a share already booked),
       - rows the user flagged `is_ignored`, on the transaction or its
         category — those leave the account balance too, so dropping them
@@ -230,6 +290,7 @@ def counts_on_bill():
         Transaction.transfer_pair_id.is_(None),
         Transaction.is_ignored.is_(False),
         ~and_(Transaction.source == "settlement", Transaction.type == "debit"),
+        ~_is_credit_card_bill_payment_credit(),
         or_(Transaction.category_id.is_(None), ~ignored_category),
         or_(Transaction.type == "debit", Transaction.category_id.is_(None), ~transfer_category),
     )

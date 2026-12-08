@@ -17,6 +17,7 @@ from app.models.recurring_transaction import RecurringTransaction
 from app.schemas.dashboard import DashboardSummary, SpendingByCategory, MonthlyTrend, ProjectedTransaction, DailyBalance, BalanceHistory
 from app.services._query_filters import (
     counts_as_user_pnl,
+    is_credit_card_bill_payment_credit_row,
     owner_split_offset_by_category,
     owner_split_offset_pnl,
     reporting_date_col,
@@ -206,6 +207,7 @@ def _counts_as_user_pnl_row(tx: Transaction) -> bool:
         or tx.exclude_from_pnl
         or tx.source == "settlement"
         or (category and (category.treat_as_transfer or category.is_ignored))
+        or is_credit_card_bill_payment_credit_row(tx)
     )
 
 

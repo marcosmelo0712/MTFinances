@@ -1887,6 +1887,8 @@ async def get_cash_forecast_report(
             account_name=get_account_name(tx.account) if tx.account else None,
             purchase_date=tx.date.isoformat() if is_card else None,
             is_credit_card=is_card,
+            transaction_id=str(tx.id),
+            recurring_id=str(tx.recurring_transaction_id) if tx.recurring_transaction_id else None,
         )
 
     month_cache: dict[date, _CashForecastMonth] = {}
@@ -2031,6 +2033,7 @@ async def get_cash_forecast_report(
                         category_color=rec.category.color if rec.category else None,
                         account_id=str(rec.account_id) if rec.account_id else None,
                         account_name=get_account_name(rec.account) if rec.account else None,
+                        recurring_id=str(rec.id),
                     ))
 
             # Invoices still owed or to be received, on their promised day.
@@ -2057,6 +2060,7 @@ async def get_cash_forecast_report(
                         type='credit' if is_rec else 'debit',
                         is_projected=True,
                         source_type='claim',
+                        invoice_id=str(claim.invoice_id) if claim.invoice_id else None,
                     ))
 
         month_cache[m_first] = flows
@@ -2121,9 +2125,11 @@ async def get_cash_forecast_report(
         return start_cache[m_first]
 
     # Selected month
+    next_first = _add_months(curr_first, 1)
     flows = await _collect_month(target_month)
     start_total, start_raw, start_adj, start_chained = await _start_info(target_month)
     is_current_month = target_month == curr_first
+    is_next_month = target_month == next_first
 
     current_balance = None
     if is_current_month:
@@ -2167,6 +2173,7 @@ async def get_cash_forecast_report(
         monthly_surplus=monthly_surplus,
         projected_ending_balance=round(start_total + monthly_surplus, 2),
         is_current_month=is_current_month,
+        is_next_month=is_next_month,
     )
 
     month_names = {
@@ -2188,6 +2195,7 @@ async def get_cash_forecast_report(
             monthly_surplus=m_surplus,
             projected_ending_balance=round(m_start_total + m_surplus, 2),
             is_current_month=m_first == curr_first,
+            is_next_month=m_first == next_first,
             is_past=m_first < curr_first,
         ))
 

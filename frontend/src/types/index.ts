@@ -1077,6 +1077,9 @@ export interface CashForecastOperation {
   /** Credit-card rows: the day of the purchase. `date` is the invoice due date. */
   purchase_date?: string | null
   is_credit_card?: boolean
+  transaction_id?: string | null
+  recurring_id?: string | null
+  invoice_id?: string | null
 }
 
 export interface CashForecastMonthSummary {
@@ -1098,6 +1101,7 @@ export interface CashForecastMonthSummary {
   monthly_surplus: number
   projected_ending_balance: number
   is_current_month: boolean
+  is_next_month?: boolean
 }
 
 export interface CashForecastMultiMonthItem {
@@ -1109,6 +1113,7 @@ export interface CashForecastMultiMonthItem {
   monthly_surplus: number
   projected_ending_balance: number
   is_current_month: boolean
+  is_next_month?: boolean
   is_past: boolean
 }
 
